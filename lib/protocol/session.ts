@@ -63,6 +63,8 @@ import {
 
 const BLOCK_MAX_ATTEMPTS = 3;
 const BLOCK_ACK_TIMEOUT_MS = 4000;
+/** First wait before a retransmitted write is resent; it doubles each time (RFC 7252 4.2). */
+const POST_RETRANSMIT_MS = 2000;
 const PRIMER_SETTLE_MS = 300;
 const REFETCH_TIMEOUT_MS = 15000;
 const MAX_PENDING_REFETCH = 16;
@@ -399,11 +401,18 @@ export class DtlsCoapSession extends EventEmitter {
   }
 
   /**
-   * Write a CBOR body to a resource. Sent once: appliances do not reliably
-   * de-duplicate a retransmitted write, so a lost one is the caller's to
-   * decide about.
+   * Write a CBOR body to a resource. Sent once by default: appliances do
+   * not reliably de-duplicate a retransmitted write, so a lost one is the
+   * caller's to decide about. With `retransmit`, for a write that is safe to
+   * repeat, the byte-identical request is resent until it is acknowledged
+   * or answered; that does not cover a Block1 upload.
    */
-  async post(target: RequestTarget, body: Buffer, timeoutMs = 8000): Promise<CoapResponse> {
+  async post(
+    target: RequestTarget,
+    body: Buffer,
+    timeoutMs = 8000,
+    behaviour: { retransmit?: boolean } = {},
+  ): Promise<CoapResponse> {
     this.checkLive();
     const options = targetOptions(target);
     options.push({ number: OPT_CONTENT_FORMAT, value: CF_CBOR }, { number: OPT_ACCEPT, value: CF_CBOR });
@@ -418,17 +427,16 @@ export class DtlsCoapSession extends EventEmitter {
     const exchange = this.register(this.nextToken());
     try {
       this.checkLive();
-      this.send(
-        encodeMessage({
-          type: TYPE_CON,
-          code: METHOD_POST,
-          mid: exchange.mid,
-          token: exchange.token,
-          options,
-          payload: body,
-        }),
-      );
-      const message = await this.awaitResponse(exchange, deadline);
+      const datagram = encodeMessage({
+        type: TYPE_CON,
+        code: METHOD_POST,
+        mid: exchange.mid,
+        token: exchange.token,
+        options,
+        payload: body,
+      });
+      this.send(datagram);
+      const message = await this.awaitResponse(exchange, deadline, behaviour.retransmit ? datagram : undefined);
       return { code: message.code, payload: message.payload };
     } finally {
       this.unregister(exchange);
@@ -495,15 +503,29 @@ export class DtlsCoapSession extends EventEmitter {
     throw new SessionTimeoutError();
   }
 
-  /** Wait for a response to one registered exchange, within the deadline. */
-  private async awaitResponse(exchange: Exchange, deadline: number): Promise<CoapMessage> {
+  /**
+   * Wait for a response to one registered exchange, within the deadline.
+   * Given the request's `datagram`, resend it with a doubling interval until
+   * the appliance acknowledges it: after an empty ACK the response is coming
+   * separately, and a repeat would only be the request again.
+   */
+  private async awaitResponse(exchange: Exchange, deadline: number, datagram?: Buffer): Promise<CoapMessage> {
+    let interval = POST_RETRANSMIT_MS;
     for (;;) {
       if (exchange.error) throw exchange.error;
       const message = exchange.messages.shift();
       if (message) return message;
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new SessionTimeoutError();
-      await exchange.wait(remaining);
+      if (!datagram || exchange.acknowledged) {
+        await exchange.wait(remaining);
+        continue;
+      }
+      if (await exchange.wait(Math.min(interval, remaining))) continue;
+      if (Date.now() >= deadline) throw new SessionTimeoutError();
+      this.checkLive();
+      this.send(datagram);
+      interval *= 2;
     }
   }
 

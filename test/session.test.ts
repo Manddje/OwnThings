@@ -418,3 +418,41 @@ test('close deregisters observations and closes the channel', async () => {
   assert.ok(session.isClosed);
   await session.close(); // idempotent
 });
+
+test('a write is sent once unless it is marked safe to repeat', async () => {
+  const { channel, session } = setup();
+  channel.onRequest = () => undefined; // the appliance never answers
+  await assert.rejects(session.post({ path: ['oic', 'sec', 'doxm'] }, Buffer.from([0xa0]), 2300), SessionTimeoutError);
+  assert.equal(channel.sent.length, 1);
+});
+
+test('a repeatable write is resent, byte for byte, until it is answered', async () => {
+  const { channel, session } = setup();
+  let seen = 0;
+  channel.onRequest = (request) => {
+    seen += 1;
+    // The first copy is lost; the appliance answers the second.
+    if (seen === 2) channel.reply({ code: 0x44, mid: request.mid, token: request.token });
+  };
+  const response = await session.post({ path: ['oic', 'sec', 'doxm'] }, Buffer.from([0xa0]), 8000, { retransmit: true });
+  assert.equal(response.code, 0x44);
+  assert.equal(channel.sent.length, 2);
+  // The same message ID and token, so the appliance sees one request.
+  assert.equal(channel.sent[1].mid, channel.sent[0].mid);
+  assert.ok(channel.sent[1].token.equals(channel.sent[0].token));
+});
+
+test('a repeatable write is not resent once the appliance has acknowledged it', async () => {
+  const { channel, session } = setup();
+  channel.onRequest = (request) => {
+    if (request.code !== METHOD_POST) return; // not our own ACK of the separate response
+    channel.reply({ code: 0, mid: request.mid }); // empty ACK: the answer comes separately
+    setTimeout(
+      () => channel.reply({ type: TYPE_CON, code: 0x44, mid: 0x4242, token: request.token }),
+      2600,
+    );
+  };
+  const response = await session.post({ path: ['oic', 'sec', 'doxm'] }, Buffer.from([0xa0]), 8000, { retransmit: true });
+  assert.equal(response.code, 0x44);
+  assert.equal(channel.sent.filter((message) => message.code === METHOD_POST).length, 1);
+});

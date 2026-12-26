@@ -168,6 +168,8 @@ export interface CredentialHint {
   sct?: number;
   /** `devowneruuid`, the OwnerPSK identity, when the device is owned. */
   ownerUuid?: string;
+  /** `deviceuuid`, the device's own OCF security UUID. */
+  deviceUuid?: string;
 }
 
 /** PSK bit set and certificate bit clear: every such unit so far refused certificates. */
@@ -185,7 +187,7 @@ export async function readCredentialHint(host: string, ports: readonly number[] 
       continue;
     }
     if (!body || typeof body !== 'object') continue;
-    const { sct, devowneruuid } = body as { sct?: unknown; devowneruuid?: unknown };
+    const { sct, devowneruuid, deviceuuid } = body as { sct?: unknown; devowneruuid?: unknown; deviceuuid?: unknown };
     const hint: CredentialHint = {};
     if (typeof sct === 'number' && Number.isInteger(sct)) hint.sct = sct;
     try {
@@ -193,6 +195,11 @@ export async function readCredentialHint(host: string, ports: readonly number[] 
       hint.ownerUuid = normalizePskIdentity(devowneruuid);
     } catch {
       // No suggestion then.
+    }
+    try {
+      hint.deviceUuid = normalizePskIdentity(deviceuuid);
+    } catch {
+      // Not reported.
     }
     return hint;
   }
@@ -208,6 +215,8 @@ export interface DoxmState {
   /** The device's own OCF UUID (`deviceuuid`), the OwnerPSK's second seed half. */
   deviceUuid?: string;
   sct?: number;
+  /** The plaintext port that answered, for the writes that follow. */
+  port?: number;
 }
 
 /**
@@ -230,7 +239,7 @@ export async function readDoxmState(host: string, ports: readonly number[] = PLA
     const oxms = Array.isArray(record.oxms)
       ? record.oxms.filter((value): value is number => typeof value === 'number' && Number.isInteger(value))
       : [];
-    const state: DoxmState = { owned: record.owned === true, oxms };
+    const state: DoxmState = { owned: record.owned === true, oxms, port };
     if (typeof record.sct === 'number' && Number.isInteger(record.sct)) state.sct = record.sct;
     try {
       state.deviceUuid = normalizePskIdentity(record.deviceuuid);
