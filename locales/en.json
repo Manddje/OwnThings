@@ -34,7 +34,7 @@
     "own_confirm": "I understand this removes the appliance from SmartThings and that it has been factory-reset.",
     "own_confirm_required": "Tick the box to confirm the appliance has been reset before taking ownership.",
     "own_start": "Take ownership",
-    "owning": "Taking ownership — this can take a minute…"
+    "owning": "Taking ownership — this can take a minute. If the appliance asks for confirmation on its display, confirm it there."
   },
   "errors": {
     "invalid_host": "Enter a valid IP address.",
@@ -62,8 +62,13 @@
     "ownership_no_mfgcert": "This appliance does not offer the ownership-transfer method the app uses, so Homey cannot take it over.",
     "ownership_unreachable": "Could not reach the appliance to start ownership transfer. Check the address and that it is on your network.",
     "ownership_no_secure_port": "The appliance did not advertise a secure port for ownership transfer.",
-    "ownership_failed": "Ownership transfer failed. The appliance may need another factory reset before trying again.",
-    "ownership_verify_failed": "Ownership transfer completed but the appliance did not answer with the new key. Try a factory reset and add it again."
+    "ownership_failed": "Ownership transfer failed before Homey became the owner. Switch the appliance off and on, or factory-reset it, and try again.",
+    "ownership_key_rejected": "The appliance did not accept the key Homey generated, so Homey has not become its owner. Switch the appliance off and on, or factory-reset it, and try again.",
+    "ownership_not_ready": "The appliance is not in a state that lets a new owner in. Factory-reset it and try again.",
+    "ownership_unknown_state": "The appliance reports its security state in a form the app does not know, so Homey has not tried to take it over.",
+    "ownership_busy": "Homey is still taking ownership of another appliance. Wait for that to finish.",
+    "ownership_incomplete": "Ownership transfer stopped partway. Homey has kept the key: press Connect to see whether the appliance already accepts it. If it does not, factory-reset the appliance and try again.",
+    "ownership_verify_failed": "Homey is now the owner of the appliance and has kept its key, but the appliance did not answer yet. Wait a moment and press Connect; you do not need to enter a key."
   },
   "zones": {
     "fridge": "Fridge",

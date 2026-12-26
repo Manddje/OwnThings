@@ -96,12 +96,21 @@ export class OcfClient {
     return this.unwrap(href, response);
   }
 
-  /** Write properties to a resource. Returns the appliance's answer, if any. */
-  async write(href: string, value: unknown, options: { timeoutMs?: number } = {}): Promise<unknown> {
+  /**
+   * Write properties to a resource. Returns the appliance's answer, if any.
+   * `retransmit` resends an unacknowledged request; only for a write that is
+   * safe to repeat.
+   */
+  async write(
+    href: string,
+    value: unknown,
+    options: { timeoutMs?: number; retransmit?: boolean } = {},
+  ): Promise<unknown> {
     const response = await this.session.post(
       { path: pathOf(href) },
       cbor.encode(value),
       options.timeoutMs,
+      { retransmit: options.retransmit },
     );
     return this.unwrap(href, response);
   }

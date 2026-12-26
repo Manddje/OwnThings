@@ -211,19 +211,36 @@
     }
 
     // Ownership transfer: generate the app's own key for a factory-reset
-    // appliance. It takes a while and removes the device from SmartThings.
+    // appliance. It removes the device from SmartThings, and it can wait on
+    // a confirmation at the appliance, so it runs on Homey while the view
+    // checks on it.
+    function pollOwnership() {
+      return Homey.emit('ownership_status', {}).then(function (result) {
+        if (result && result.state === 'waiting') {
+          return new Promise(function (resolve) {
+            setTimeout(resolve, 2000);
+          }).then(pollOwnership);
+        }
+        return result || { state: 'failed' };
+      });
+    }
+
     function takeOwn() {
       if (connecting) return;
-      var request = { host: host(), takeOwnership: true };
+      var request = { host: host() };
       if (picked && picked.host === request.host) request.plaintextPort = picked.plaintextPort;
       error.hidden = true;
       setBusy(true);
       status.textContent = Homey.__('pair.owning');
-      Homey.emit('probe', request)
+      Homey.emit('ownership_start', request)
+        .then(pollOwnership)
         .then(function (result) {
-          return Homey.createDevice(result).then(function () {
-            Homey.done();
-          });
+          if (result.state === 'done' && result.device) {
+            return Homey.createDevice(result.device).then(function () {
+              Homey.done();
+            });
+          }
+          showError(result.error || Homey.__('errors.ownership_failed'));
         })
         .catch(showError)
         .then(function () {

@@ -34,7 +34,7 @@
     "own_confirm": "Ik begrijp dat dit het apparaat uit SmartThings haalt en dat het is gereset.",
     "own_confirm_required": "Vink het vakje aan om te bevestigen dat het apparaat is gereset voordat je eigenaar wordt.",
     "own_start": "Eigenaar worden",
-    "owning": "Bezig met eigenaar worden — dit kan even duren…"
+    "owning": "Eigenaar worden — dit kan een minuut duren. Vraagt het apparaat op zijn display om bevestiging, bevestig dan daar."
   },
   "errors": {
     "invalid_host": "Vul een geldig IP-adres in.",
@@ -62,8 +62,13 @@
     "ownership_no_mfgcert": "Dit apparaat biedt de overdrachtsmethode die de app gebruikt niet aan, dus Homey kan het niet overnemen.",
     "ownership_unreachable": "Kon het apparaat niet bereiken om de overdracht te starten. Controleer het adres en of het op je netwerk zit.",
     "ownership_no_secure_port": "Het apparaat gaf geen beveiligde poort op voor de eigendomsoverdracht.",
-    "ownership_failed": "Eigendomsoverdracht mislukt. Mogelijk is opnieuw een fabrieksreset nodig voordat je het nog eens probeert.",
-    "ownership_verify_failed": "De overdracht is voltooid, maar het apparaat antwoordde niet met de nieuwe sleutel. Doe een fabrieksreset en voeg het opnieuw toe."
+    "ownership_failed": "De eigendomsoverdracht is mislukt voordat Homey eigenaar werd. Zet het apparaat uit en weer aan, of voer een fabrieksreset uit, en probeer het opnieuw.",
+    "ownership_key_rejected": "Het apparaat accepteerde de sleutel die Homey heeft aangemaakt niet, dus Homey is geen eigenaar geworden. Zet het apparaat uit en weer aan, of voer een fabrieksreset uit, en probeer het opnieuw.",
+    "ownership_not_ready": "Het apparaat staat niet in een toestand waarin het een nieuwe eigenaar toelaat. Voer een fabrieksreset uit en probeer het opnieuw.",
+    "ownership_unknown_state": "Het apparaat meldt zijn beveiligingstoestand in een vorm die de app niet kent, dus Homey heeft niet geprobeerd het over te nemen.",
+    "ownership_busy": "Homey is nog bezig eigenaar te worden van een ander apparaat. Wacht tot dat klaar is.",
+    "ownership_incomplete": "De eigendomsoverdracht is halverwege gestopt. Homey heeft de sleutel bewaard: druk op Verbinden om te zien of het apparaat die al accepteert. Zo niet, voer dan een fabrieksreset uit en probeer het opnieuw.",
+    "ownership_verify_failed": "Homey is nu eigenaar van het apparaat en heeft de sleutel bewaard, maar het apparaat antwoordde nog niet. Wacht even en druk op Verbinden; je hoeft geen sleutel in te vullen."
   },
   "zones": {
     "fridge": "Koelkast",

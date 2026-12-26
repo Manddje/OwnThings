@@ -139,6 +139,53 @@ export function prf(secret: Buffer, label: string, seed: Buffer, length: number)
   return Buffer.concat(out).subarray(0, length);
 }
 
+/**
+ * The key OCF ownership transfer derives from a DTLS session, exactly as
+ * IoTivity's `CAsslGenerateOwnerPsk` does it. It is two PRF steps, not one:
+ * first the session's key block is expanded from the master secret
+ * (`"key expansion"`, server random then client random), then that whole key
+ * block is the PRF secret for `label` and `seed`. Deriving straight from the
+ * master secret gives different bytes, and the appliance would store a key
+ * we do not hold.
+ *
+ * `keyBlockLength` is the length the reference expands for the negotiated
+ * suite; see {@link ownerKeyBlockLength}.
+ */
+export function ownerKeyFromSession(
+  session: { masterSecret: Buffer; clientRandom: Buffer; serverRandom: Buffer; keyBlockLength: number },
+  label: string,
+  seed: Buffer,
+  length: number,
+): Buffer {
+  const keyBlock = prf(
+    session.masterSecret,
+    'key expansion',
+    Buffer.concat([session.serverRandom, session.clientRandom]),
+    session.keyBlockLength,
+  );
+  return prf(keyBlock, label, seed, length);
+}
+
+/**
+ * The key-block length IoTivity's owner-key derivation expands for a suite:
+ * `2 * (macKey + key + iv)` from its own table, which is not always the
+ * length the record layer uses (for AES-128-GCM it counts a 32-byte MAC key
+ * and a 12-byte IV). The appliance uses the same table, so ours must match
+ * it and not the record layer.
+ */
+export function ownerKeyBlockLength(suite: number): number {
+  switch (suite) {
+    case SUITE_CERTIFICATE_CCM8:
+      return 2 * (0 + 16 + 4);
+    case SUITE_PSK:
+      return 2 * (32 + 16 + 0);
+    case SUITE_CERTIFICATE:
+      return 2 * (32 + 16 + 12);
+    default:
+      throw new DtlsError(`no owner-key derivation for suite 0x${suite.toString(16)}`);
+  }
+}
+
 /** Split a buffer of back-to-back DTLS records into one buffer per record. */
 export function splitRecords(data: Buffer): Buffer[] {
   const out: Buffer[] = [];
@@ -554,15 +601,25 @@ export class DtlsClient {
   }
 
   /**
-   * Derive a key from the established session with the TLS 1.2 PRF over the
-   * master secret. OCF ownership transfer uses this to agree an OwnerPSK
-   * without ever sending it: `label` is the method string (e.g.
-   * `oic.sec.doxm.mfgcert`) and `seed` is the owner UUID followed by the
-   * device UUID, 16 raw bytes each. Both ends compute the same bytes.
+   * Derive a key from the established session the way OCF ownership transfer
+   * does (see {@link ownerKeyFromSession}), to agree an OwnerPSK without ever
+   * sending it: `label` is the method string (e.g. `oic.sec.doxm.mfgcert`)
+   * and `seed` is the owner UUID followed by the device UUID, 16 raw bytes
+   * each. Both ends compute the same bytes.
    */
   exportKey(label: string, seed: Buffer, length: number): Buffer {
     if (this.state !== 'established') throw new DtlsError('session is not established');
-    return prf(this.masterSecret, label, seed, length);
+    return ownerKeyFromSession(
+      {
+        masterSecret: this.masterSecret,
+        clientRandom: this.clientRandom,
+        serverRandom: this.serverRandom,
+        keyBlockLength: ownerKeyBlockLength(this.suite),
+      },
+      label,
+      seed,
+      length,
+    );
   }
 
   /** Records waiting to be sent, each one its own datagram. */

@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import Homey from 'homey';
 
 import type { OwnThingsApp } from '../../app';
-import { discoverAppliances } from '../appliance/discovery';
+import { deviceInfo, discoverAppliances } from '../appliance/discovery';
 import { ApplianceIdentity, NoApplianceError, probe } from '../appliance/pairing';
 import { ApplianceType } from '../devices/common';
 import { LegacyClient, LegacyHttpError, TokenRejectedError } from '../legacy/client';
@@ -13,6 +13,8 @@ import { OCF_TYPES } from '../legacy/translate';
 import {
   ApplianceCredential,
   CredentialHint,
+  OwnerKeyRejectedError,
+  OwnershipIncompleteError,
   OwnershipPreconditionError,
   PLAINTEXT_PORTS,
   PskSecret,
@@ -20,6 +22,7 @@ import {
   normalizePskIdentity,
   normalizePskKey,
   readCredentialHint,
+  readPlaintext,
   suggestsPsk,
   takeOwnership,
 } from '../protocol';
@@ -32,12 +35,6 @@ interface ProbeRequest {
   pskKey?: string;
   /** A device token for an appliance on the 8888 bridge. */
   token?: string;
-  /**
-   * Take ownership of a factory-reset appliance over OCF: the app becomes the
-   * sole owner and generates its own key. Destructive — it removes the device
-   * from SmartThings. The pair view sets this only after its warning step.
-   */
-  takeOwnership?: boolean;
 }
 
 /** One appliance of this driver's type that the search found. */
@@ -68,6 +65,14 @@ interface TokenRequest {
 }
 
 const TOKEN_TIMEOUT_MS = 90000;
+
+/** An ownership transfer running in the background of a pairing session. */
+interface OwnershipRequest {
+  state: 'waiting' | 'done' | 'failed';
+  /** What `Homey.createDevice` takes, once the transfer is done. */
+  device?: object;
+  error?: string;
+}
 
 /** Asks the pair view for a pre-shared key, with the owner UUID when doxm has one. */
 interface NeedsPsk {
@@ -112,6 +117,30 @@ export abstract class ApplianceDriver extends Homey.Driver {
       return current;
     });
     session.setHandler('legacy_token_status', async () => tokenRequest ?? { state: 'failed' });
+    // Taking ownership can wait on a confirmation at the appliance, also
+    // longer than one call may take, and must not be cut short: it runs in
+    // the background and finishes even if the pair view goes away. The pair
+    // view starts it only after its warning step.
+    let ownership: OwnershipRequest | undefined;
+    let ownershipHost: string | undefined;
+    session.setHandler('ownership_start', async (request: { host?: string; plaintextPort?: number }) => {
+      const host = String(request?.host ?? '').trim();
+      if (ownership?.state === 'waiting') {
+        // One at a time: a second transfer to the same appliance would undo the first.
+        if (!host || host === ownershipHost) return ownership;
+        throw new Error(this.homey.__('errors.ownership_busy'));
+      }
+      if (isIP(host) === 0) throw new Error(this.homey.__('errors.invalid_host'));
+      const current: OwnershipRequest = { state: 'waiting' };
+      ownership = current;
+      ownershipHost = host;
+      this.probeTakeOwnership(host, request?.plaintextPort).then(
+        (device) => Object.assign(current, { state: 'done', device }),
+        (error: Error) => Object.assign(current, { state: 'failed', error: error.message }),
+      );
+      return current;
+    });
+    session.setHandler('ownership_status', async () => ownership ?? { state: 'failed' });
     session.setHandler('disconnect', async () => {
       closed = true;
       abort.abort();
@@ -165,7 +194,6 @@ export abstract class ApplianceDriver extends Homey.Driver {
     if (isIP(host) === 0) throw new Error(this.homey.__('errors.invalid_host'));
     const token = String(request.token ?? '').trim();
     if (token) return this.probeLegacy(host, token);
-    if (request.takeOwnership) return this.probeTakeOwnership(host, request.plaintextPort);
 
     let psk: PskSecret | undefined;
     if (request.pskIdentity || request.pskKey) {
@@ -181,16 +209,32 @@ export abstract class ApplianceDriver extends Homey.Driver {
     // Plaintext and unauthenticated: which credential to try, and where. A
     // host can run more than one OCF stack, so the port the search found the
     // appliance on is asked before the usual ones.
-    const found = Number(request.plaintextPort);
-    const plaintextPorts =
-      Number.isInteger(found) && found > 0 && found < 65536
-        ? [found, ...PLAINTEXT_PORTS.filter((port) => port !== found)]
-        : PLAINTEXT_PORTS;
+    const plaintextPorts = this.plaintextPorts(request.plaintextPort);
     const [hint, advertised] = await Promise.all([
       psk ? Promise.resolve<CredentialHint>({}) : readCredentialHint(host, plaintextPorts),
       advertisedPorts(host, plaintextPorts),
     ]);
     this.log(`${host}: sct=${hint.sct ?? '?'}, advertised ports ${advertised.join(',') || 'none'}`);
+
+    // An appliance this Homey took ownership of: the key is kept here, so
+    // nobody has to type it. Only when doxm still names us as its owner; a
+    // reset appliance has none, and takes the usual path below.
+    const addedAt = Date.now();
+    let identity: ApplianceIdentity | undefined;
+    const kept = !psk && hint.deviceUuid ? app.ownerKeyFor(hint.deviceUuid) : undefined;
+    if (kept && hint.ownerUuid === kept.pskIdentity) {
+      try {
+        identity = await probe(host, kept, app.hostsAddedBefore(addedAt), (message) => this.log(message), advertised, {
+          quick: true,
+        });
+        psk = kept;
+        this.log(`${host}: connected with the key from taking ownership`);
+      } catch (error) {
+        if (!(error instanceof NoApplianceError)) throw error;
+        this.log(`${host}: the key from taking ownership was not accepted`);
+      }
+    }
+    if (identity) return this.deviceFor(host, identity, addedAt, psk);
     // Saying it takes only a PSK is a strong hint, not a rule: the app's
     // certificate is still tried once, on the ports the device advertises.
     const pskOnly = !psk && suggestsPsk(hint);
@@ -211,8 +255,6 @@ export abstract class ApplianceDriver extends Homey.Driver {
     const silent = hint.sct === undefined && advertised.length === 0;
     if (!psk && silent && (await this.answersOnLegacyPort(host, credential))) return { needsToken: true };
 
-    const addedAt = Date.now();
-    let identity: ApplianceIdentity;
     try {
       identity = await probe(
         host,
@@ -230,12 +272,25 @@ export abstract class ApplianceDriver extends Homey.Driver {
       // A certificate that is refused everywhere may mean the device wants a PSK.
       return this.needsPsk(hint, false);
     }
-    if (!identity.types.includes(this.type.deviceType)) {
-      const actual = identity.types.filter((type) => type.startsWith('oic.d.')).join(', ') || '?';
-      throw new Error(
-        this.homey.__('errors.wrong_type', { expected: this.homey.__(this.manifest.name), actual }),
-      );
-    }
+    return this.deviceFor(host, identity, addedAt, psk);
+  }
+
+  /** The plaintext ports to ask: the one the search found first, then the usual ones. */
+  private plaintextPorts(found: unknown): number[] {
+    const port = Number(found);
+    return Number.isInteger(port) && port > 0 && port < 65536
+      ? [port, ...PLAINTEXT_PORTS.filter((other) => other !== port)]
+      : [...PLAINTEXT_PORTS];
+  }
+
+  private wrongType(types: readonly string[]): Error {
+    const actual = types.filter((type) => type.startsWith('oic.d.')).join(', ') || '?';
+    return new Error(this.homey.__('errors.wrong_type', { expected: this.homey.__(this.manifest.name), actual }));
+  }
+
+  /** What `Homey.createDevice` takes for an appliance that answered, if it is of this driver's type. */
+  private deviceFor(host: string, identity: ApplianceIdentity, addedAt: number, psk?: PskSecret): object {
+    if (!identity.types.includes(this.type.deviceType)) throw this.wrongType(identity.types);
     this.log(`Found ${identity.model} at ${host}:${identity.port}`);
     return {
       name: identity.model ? `Samsung ${identity.model}` : this.homey.__(this.manifest.name),
@@ -296,72 +351,86 @@ export abstract class ApplianceDriver extends Homey.Driver {
 
   /**
    * Take ownership of a factory-reset appliance over OCF, then add it with
-   * the app-generated key. The transfer establishes an OwnerPSK; we store it
-   * as `store.psk`, exactly like a hand-entered key, and re-probe once with
-   * it so the ordinary connection path validates the result and reads the
-   * device's identity and type.
+   * the app-generated key. Everything that can be checked is checked before
+   * the first write: that it is this driver's kind of appliance, and (in
+   * `takeOwnership`) that it is unowned and in a state the app understands.
+   * The transfer establishes an OwnerPSK and proves it on a PSK session
+   * before the appliance is marked owned. That key is kept in the app the
+   * moment the transfer ends, so nothing after it can lose it: connecting to
+   * the appliance again, from any driver, finds it.
    */
   private async probeTakeOwnership(host: string, plaintextPort?: number): Promise<object> {
     const app = this.homey.app as unknown as OwnThingsApp;
-    let credential: ApplianceCredential;
-    try {
-      credential = await app.getCredential();
-    } catch (error) {
-      this.error('Could not create the client certificate', error);
-      throw new Error(this.homey.__('errors.cloud_unreachable'));
-    }
-    if (!('certPem' in credential)) throw new Error(this.homey.__('errors.cloud_unreachable'));
+    const plaintextPorts = this.plaintextPorts(plaintextPort);
 
-    const found = Number(plaintextPort);
-    const plaintextPorts =
-      Number.isInteger(found) && found > 0 && found < 65536
-        ? [found, ...PLAINTEXT_PORTS.filter((port) => port !== found)]
-        : PLAINTEXT_PORTS;
+    // Before anything irreversible: is this an appliance of this driver?
+    // `/oic/d` answers in plain text. One that does not say is let through.
+    const types = await this.plaintextTypes(host, plaintextPorts);
+    if (types.some((type) => type.startsWith('oic.d.')) && !types.includes(this.type.deviceType)) {
+      throw this.wrongType(types);
+    }
+
     const advertised = await advertisedPorts(host, plaintextPorts);
-    const securePort = advertised[0];
-    if (!securePort) throw new Error(this.homey.__('errors.ownership_no_secure_port'));
+    if (advertised.length === 0) throw new Error(this.homey.__('errors.ownership_no_secure_port'));
 
     const addedAt = Date.now();
     let psk: PskSecret;
     try {
       const result = await takeOwnership({
         host,
-        securePort,
-        plaintextPort: plaintextPorts[0],
-        credential,
+        securePorts: advertised,
+        plaintextPorts,
+        credential: await app.getOwnerCredential(),
         mfl: true,
         earlierHosts: app.hostsAddedBefore(addedAt),
         log: (message) => this.log(`${host}: ${message}`),
       });
       psk = result.psk;
-      this.log(`Took ownership of ${host}; device ${result.deviceUuid}`);
+      app.rememberOwnerKey(result.deviceUuid, psk);
+      this.log(`Took ownership of ${host}; device ${result.deviceUuid} (${result.dialect})`);
     } catch (error) {
       if (error instanceof OwnershipPreconditionError) {
+        this.log(`${host}: ${error.message}`);
         throw new Error(this.homey.__(`errors.ownership_${error.reason}`));
+      }
+      if (error instanceof OwnerKeyRejectedError) {
+        // The key check comes before the appliance is marked owned.
+        this.error('The appliance did not accept the derived OwnerPSK', error);
+        throw new Error(this.homey.__('errors.ownership_key_rejected'));
+      }
+      if (error instanceof OwnershipIncompleteError) {
+        // It may be owned already: this key is then the only way in.
+        app.rememberOwnerKey(error.deviceUuid, error.psk);
+        this.error('Ownership transfer stopped after the key was agreed', error);
+        throw new Error(this.homey.__('errors.ownership_incomplete'));
       }
       this.error('Ownership transfer failed', error);
       throw new Error(this.homey.__('errors.ownership_failed'));
     }
 
-    // Validate the new key and read identity by the ordinary PSK path.
+    // Read identity by the ordinary PSK path. The appliance is ours by now
+    // and its key is kept, so a failure here is only "try Connect again".
     let identity: ApplianceIdentity;
     try {
       identity = await probe(host, psk, app.hostsAddedBefore(addedAt), (message) => this.log(message), advertised, {});
     } catch (error) {
-      if (!(error instanceof NoApplianceError)) throw error;
       this.error('The appliance did not answer with the new key', error);
       throw new Error(this.homey.__('errors.ownership_verify_failed'));
     }
-    if (!identity.types.includes(this.type.deviceType)) {
-      const actual = identity.types.filter((type) => type.startsWith('oic.d.')).join(', ') || '?';
-      throw new Error(this.homey.__('errors.wrong_type', { expected: this.homey.__(this.manifest.name), actual }));
+    return this.deviceFor(host, identity, addedAt, psk);
+  }
+
+  /** The device types `/oic/d` names in plain text, or none when it does not answer. */
+  private async plaintextTypes(host: string, ports: readonly number[]): Promise<string[]> {
+    for (const port of ports) {
+      try {
+        const info = deviceInfo(await readPlaintext(host, '/oic/d', { port }));
+        if (info) return info.types;
+      } catch {
+        // Try the next port.
+      }
     }
-    return {
-      name: identity.model ? `Samsung ${identity.model}` : this.homey.__(this.manifest.name),
-      data: { id: identity.deviceId },
-      store: { port: identity.port, addedAt, psk },
-      settings: { host, mfl: identity.mfl },
-    };
+    return [];
   }
 
   private needsPsk(hint: CredentialHint, pskOnly: boolean): NeedsPsk {

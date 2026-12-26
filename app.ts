@@ -1,15 +1,20 @@
+import { randomUUID } from 'node:crypto';
+
 import Homey from 'homey';
 
 import { DiscoveredAppliance, discoverAppliances } from './lib/appliance/discovery';
 import { cycleActive } from './lib/devices/cycle';
 import type { ChoiceCapability, TvDevice } from './lib/homey/av-device';
 import type { CycleDevice } from './lib/homey/cycle-device';
-import { ClientCredential, fetchSamsungUuid, mintSelfSignedCredential } from './lib/protocol';
+import { ClientCredential, PskSecret, fetchSamsungUuid, mintSelfSignedCredential } from './lib/protocol';
 
 const CREDENTIAL_KEY = 'credential';
+const OWNER_CREDENTIAL_KEY = 'ownerCredential';
+const OWNER_KEYS_KEY = 'ownerKeys';
 
 class OwnThingsApp extends Homey.App {
   private minting: Promise<ClientCredential> | undefined;
+  private mintingOwner: Promise<ClientCredential> | undefined;
   private searching: Promise<DiscoveredAppliance[]> | undefined;
 
   override async onInit(): Promise<void> {
@@ -88,6 +93,45 @@ class OwnThingsApp extends Homey.App {
       this.minting = undefined;
     });
     return this.minting;
+  }
+
+  /**
+   * The certificate this Homey takes ownership of an appliance with. Its
+   * UUID becomes the appliance's owner and the identity of the key that
+   * follows, so it is random and this installation's own: the UUID in
+   * {@link getCredential} is public and the same for everyone, and an owner
+   * anyone can name would be no owner. Made once, without contacting anything.
+   */
+  async getOwnerCredential(): Promise<ClientCredential> {
+    const stored = this.homey.settings.get(OWNER_CREDENTIAL_KEY) as ClientCredential | null;
+    if (stored?.certPem && stored?.keyPem) return stored;
+    this.mintingOwner ??= (async () => {
+      const credential = await mintSelfSignedCredential(randomUUID());
+      this.homey.settings.set(OWNER_CREDENTIAL_KEY, credential);
+      this.log('Created the owner certificate');
+      return credential;
+    })().finally(() => {
+      this.mintingOwner = undefined;
+    });
+    return this.mintingOwner;
+  }
+
+  /**
+   * Keep the key of an appliance this Homey took ownership of, by the
+   * appliance's security UUID. Nothing else holds that key, so it is kept
+   * from the moment the transfer ends: if adding the device then fails, or
+   * the pairing window is closed, connecting again finds it here.
+   */
+  rememberOwnerKey(deviceUuid: string, psk: PskSecret): void {
+    const keys = (this.homey.settings.get(OWNER_KEYS_KEY) as Record<string, PskSecret> | null) ?? {};
+    this.homey.settings.set(OWNER_KEYS_KEY, { ...keys, [deviceUuid.toLowerCase()]: psk });
+  }
+
+  /** The key kept for an appliance this Homey owns, if any. */
+  ownerKeyFor(deviceUuid: string): PskSecret | undefined {
+    const keys = this.homey.settings.get(OWNER_KEYS_KEY) as Record<string, PskSecret> | null;
+    const psk = keys?.[deviceUuid.toLowerCase()];
+    return psk?.pskIdentity && psk?.pskKey ? psk : undefined;
   }
 
   /**

@@ -145,7 +145,8 @@ If an appliance is not in SmartThings — straight out of the box, or after a
 factory reset — Homey can become its owner itself and generate its own key,
 without ever reading a key out of SmartThings. Open the *Take ownership*
 section on the pairing screen, confirm the appliance has been reset, and press
-the button.
+the button. If the appliance asks for confirmation on its own display, confirm
+it there.
 
 This is **opt-in and destructive**: it removes the appliance from SmartThings
 and makes Homey the sole owner. Undoing it means another factory reset. The
@@ -153,17 +154,39 @@ pairing screen warns about this before it runs.
 
 Under the hood this is OCF ownership transfer with the manufacturer-certificate
 method (`oxms` includes `2`), the standards-based method Samsung appliances
-advertise. The app selects the method in the clear, opens a DTLS session with
-the AES-128-CCM_8 certificate ciphersuite, writes the owner credential, ACL and
-onboarding state under `/oic/sec`, and derives an OwnerPSK from the session
-that is never sent on the wire. The key is then stored exactly like a
-hand-entered PSK, so the ordinary connection path takes over.
+advertise:
 
-> **Not yet verified on hardware.** The sequence is ported faithfully from the
-> Apache-2.0 IoTivity reference and is covered by unit tests, but it has not
-> been run against a real appliance. A write to a security resource can wedge
-> an appliance's security stack, so treat it as experimental until confirmed on
-> a device.
+1. Read `doxm` and `pstat` in the clear. Nothing is written unless the
+   appliance is unowned, offers the method, is this driver's kind of appliance
+   and reports a security state the app knows how to drive.
+2. Select the method and the operation mode, still in the clear.
+3. Open a DTLS session with the AES-128-CCM_8 certificate ciphersuite, claim
+   ownership and write the owner credential. Both ends derive the OwnerPSK
+   from that session; it is never sent.
+4. Reconnect with that key, and only over that session write the ACL, mark
+   the appliance owned and bring it into normal operation. A key the two ends
+   do not share fails here, before the appliance has an owner.
+
+Appliances speak one of two generations of the security resources, and the app
+follows what `pstat` reports: `dos` means OCF 1.0 (`/oic/sec/acl2`, onboarding
+states), `isop` and `cm` without it mean OIC 1.1 (`/oic/sec/acl`, mode bits),
+which is what Samsung's own IoTivity tree implements.
+
+The owner is a random UUID made for this Homey, in a certificate of its own,
+not the public UUID the ordinary client certificate carries: an owner anyone
+on the network could name would be no owner. The key is kept in the app as
+soon as the transfer ends and stored with the device exactly like a
+hand-entered PSK. If adding the device fails after that, or the pairing window
+is closed, press *Connect* for that appliance again: Homey recognises it as its
+own and uses the kept key.
+
+> **Not yet verified on hardware.** The sequence follows the Apache-2.0
+> IoTivity reference; the key derivation and the OIC 1.1 forms were checked
+> against Samsung's IoTivity tree and the derivation against a live handshake
+> with openssl, and the rest is covered by unit tests. It has not been run
+> against a real appliance. A write to a security resource can wedge an
+> appliance's security stack, so treat it as experimental until confirmed on a
+> device.
 
 ## Older appliances (HTTPS on TCP 8888)
 
@@ -216,10 +239,10 @@ local network: OCF, which is CoAP over DTLS 1.2 with CBOR bodies.
 | `dtls.ts` | DTLS 1.2 client for the ciphersuites the appliances speak: ECDHE-ECDSA with a client certificate (AES-128-GCM, and AES-128-CCM_8 for ownership transfer), and ECDHE-PSK with a pre-shared key. Optional `max_fragment_length`, and PRF key export for the OwnerPSK. Node.js has no DTLS, so this is written on `node:crypto`. |
 | `channel.ts` | Runs that client on a UDP socket: handshake, retransmission, source port. |
 | `coap.ts` | CoAP encoding, decoding and block-wise reassembly. |
-| `session.ts` | Requests, pacing, observe (push), block-wise reads and Block1 uploads on one session. |
+| `session.ts` | Requests, pacing, observe (push), block-wise reads, Block1 uploads and retransmission of repeatable writes on one session. |
 | `credentials.ts` | Reads the public UUID from Samsung's cloud once and mints the client certificate. |
 | `ocf.ts` | Read, write and observe resources as plain objects. |
-| `plaintext.ts` | Unauthenticated CoAP: which credential an appliance takes, the ports it advertises, the doxm ownership state, and the ownership-method write. |
+| `plaintext.ts` | Unauthenticated CoAP: which credential an appliance takes, the ports it advertises, the doxm ownership state, and the plaintext writes that start ownership transfer. |
 | `otm.ts` | OCF ownership transfer: make Homey the owner of a reset appliance and derive its OwnerPSK (manufacturer-certificate method). |
 
 It has no native modules and one runtime dependency (`cbor-x`).
