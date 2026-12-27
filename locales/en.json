@@ -1,7 +1,7 @@
 {
   "pair": {
     "title": "Add a Samsung appliance",
-    "intro": "The app searches your network for Samsung appliances. Choose yours, or enter its IP address. Keep the appliance registered in SmartThings.",
+    "intro": "The app searches your network for Samsung appliances. Choose yours, or enter its IP address. Connecting this way leaves the appliance registered in SmartThings; only “Take ownership” at the bottom removes it.",
     "searching": "Searching your network. This takes a few seconds.",
     "found_none": "No appliance of this type was found. Check that it is switched on and on the same network as Homey, or enter its IP address below.",
     "found_others": "Devices of another type were found too. Add those under their own device type.",
@@ -28,9 +28,11 @@
     "token_manual": "Already have a token, for example from the token script on the app's GitHub page? Paste it here and press Connect.",
     "own_title": "Take ownership (factory reset first)",
     "own_warning": "This removes the appliance from SmartThings and makes Homey its only owner. You will no longer be able to manage it from the SmartThings app, and undoing it means another factory reset.",
-    "own_intro": "Use this only when the appliance is not in SmartThings. Homey generates its own key during the handover, so you do not need a pre-shared key.",
+    "own_experimental": "Experimental: this route has not been tested on a real appliance yet. If it goes wrong, the appliance may need another factory reset before it can be connected at all.",
+    "own_key": "The key is kept only on this Homey, with this app. If you remove the app the key is gone, and the appliance has to be factory-reset before anything can connect to it again.",
+    "own_intro": "This is a different route from Connect above, which changes nothing in SmartThings. Use it only when the appliance is not in SmartThings. Homey generates its own key during the handover, so you do not need a pre-shared key.",
     "own_step_reset": "Factory-reset the appliance (remove it from SmartThings, or run its reset) so it is open to a new owner.",
-    "own_step_network": "Make sure it is on your Wi-Fi and reachable at the address above.",
+    "own_step_network": "Make sure it is reachable at the address above. Homey cannot put the appliance on your Wi-Fi, and after a factory reset it has usually left it. If it cannot be reached, this route does not work and nothing is changed.",
     "own_confirm": "I understand this removes the appliance from SmartThings and that it has been factory-reset.",
     "own_confirm_required": "Tick the box to confirm the appliance has been reset before taking ownership.",
     "own_start": "Take ownership",
