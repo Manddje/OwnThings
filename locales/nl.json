@@ -1,7 +1,7 @@
 {
   "pair": {
     "title": "Samsung-apparaat toevoegen",
-    "intro": "De app zoekt op je netwerk naar Samsung-apparaten. Kies het jouwe, of vul het IP-adres in. Laat het apparaat in SmartThings geregistreerd staan.",
+    "intro": "De app zoekt op je netwerk naar Samsung-apparaten. Kies het jouwe, of vul het IP-adres in. Bij gewoon verbinden blijft het apparaat in SmartThings geregistreerd; alleen “Eigenaar worden” onderaan haalt het eruit.",
     "searching": "Je netwerk wordt doorzocht. Dit duurt een paar seconden.",
     "found_none": "Er is geen apparaat van dit type gevonden. Controleer of het aan staat en op hetzelfde netwerk zit als Homey, of vul hieronder het IP-adres in.",
     "found_others": "Er zijn ook apparaten van een ander type gevonden. Voeg die toe onder hun eigen apparaattype.",
@@ -28,9 +28,11 @@
     "token_manual": "Heb je al een token, bijvoorbeeld van het tokenscript op de GitHub-pagina van de app? Plak het hier en druk op Verbinden.",
     "own_title": "Eigenaar worden (eerst fabrieksreset)",
     "own_warning": "Hiermee wordt het apparaat uit SmartThings verwijderd en wordt Homey de enige eigenaar. Je kunt het daarna niet meer via de SmartThings-app beheren, en terugdraaien kan alleen met opnieuw een fabrieksreset.",
-    "own_intro": "Gebruik dit alleen als het apparaat niet in SmartThings staat. Homey maakt tijdens de overdracht zijn eigen sleutel aan, dus een pre-shared key heb je niet nodig.",
+    "own_experimental": "Experimenteel: deze route is nog niet op een echt apparaat getest. Gaat het mis, dan kan een nieuwe fabrieksreset nodig zijn voordat het apparaat weer te koppelen is.",
+    "own_key": "De sleutel wordt alleen op deze Homey bewaard, bij deze app. Verwijder je de app, dan is de sleutel weg en moet het apparaat een fabrieksreset krijgen voordat er weer iets mee kan verbinden.",
+    "own_intro": "Dit is een andere route dan Verbinden hierboven, dat niets in SmartThings verandert. Gebruik dit alleen als het apparaat niet in SmartThings staat. Homey maakt tijdens de overdracht zijn eigen sleutel aan, dus een pre-shared key heb je niet nodig.",
     "own_step_reset": "Zet het apparaat terug naar fabrieksinstellingen (verwijder het uit SmartThings of voer de reset uit) zodat het een nieuwe eigenaar toelaat.",
-    "own_step_network": "Zorg dat het op je wifi zit en bereikbaar is op het adres hierboven.",
+    "own_step_network": "Zorg dat het bereikbaar is op het adres hierboven. Homey kan het apparaat niet zelf op je wifi zetten, en na een fabrieksreset zit het daar meestal niet meer op. Is het niet bereikbaar, dan werkt deze route niet en verandert er niets.",
     "own_confirm": "Ik begrijp dat dit het apparaat uit SmartThings haalt en dat het is gereset.",
     "own_confirm_required": "Vink het vakje aan om te bevestigen dat het apparaat is gereset voordat je eigenaar wordt.",
     "own_start": "Eigenaar worden",
